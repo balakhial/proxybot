@@ -1,0 +1,105 @@
+import logging
+from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from sqlalchemy import select
+from app.config import settings
+from app.db.database import SessionLocal
+from app.db.models import PublishedPost, Proxy, ProxyTest
+from app.services.content_service import create_editorial_item
+from app.services.post_builder import build_caption
+from app.services.image_service import fetch_editorial_image
+from app.services.mtproto_tester import test_mtproto
+from app.telegram.publisher import publish_photo
+
+log = logging.getLogger(__name__)
+scheduler = AsyncIOScheduler(timezone=settings.timezone)
+
+async def collect_and_test_job():
+    from app.services.proxy_pipeline import refresh_proxy_pool
+    try:
+        result = await refresh_proxy_pool()
+        log.info("Proxy refresh completed: %s", result)
+    except Exception:
+        log.exception("Proxy refresh job failed")
+
+async def publish_job():
+    now = datetime.now(ZoneInfo(settings.timezone))
+    slot = now.strftime("%Y%m%d-%H%M")
+    db = SessionLocal()
+    row = None
+    send_started = False
+    try:
+        existing = db.scalar(select(PublishedPost).where(PublishedPost.slot_key == slot))
+        if existing and existing.status in {"published", "sending", "uncertain"}:
+            if existing.status == "sending":
+                existing.status = "uncertain"
+                existing.error = "Previous process stopped during send; inspect channel before retrying"
+                db.commit()
+            return
+        row = existing or PublishedPost(slot_key=slot, status="queued")
+        if not existing:
+            db.add(row); db.commit(); db.refresh(row)
+
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=40)
+        candidates = db.scalars(
+            select(Proxy).where(Proxy.status == "mtproto_ok", Proxy.score >= 65)
+            .order_by(Proxy.score.desc(), Proxy.last_tested_at.desc()).limit(100)
+        ).all()
+        proxies = []
+        for candidate in candidates:
+            tested_at = candidate.last_tested_at
+            if tested_at is not None:
+                if tested_at.tzinfo is None:
+                    tested_at = tested_at.replace(tzinfo=timezone.utc)
+                if tested_at >= cutoff:
+                    proxies.append(candidate)
+            if len(proxies) == 3:
+                break
+        if len(proxies) != 3:
+            row.status = "draft"; row.error = f"Only {len(proxies)} recently verified proxies available; exactly 3 required"; db.commit(); return
+
+        import asyncio
+        checks = await asyncio.gather(*(test_mtproto(p.server, p.port, p.secret) for p in proxies))
+        for proxy, result in zip(proxies, checks):
+            db.add(ProxyTest(proxy_id=proxy.id, success=result.success, latency_ms=result.latency_ms, error=result.error))
+            if not result.success:
+                proxy.status = "mtproto_unstable"
+            else:
+                proxy.last_tested_at = datetime.now(timezone.utc)
+        db.commit()
+        if not all(result.success for result in checks):
+            row.status = "draft"; row.error = "Pre-publication MTProto retest failed; no message sent"; db.commit(); return
+
+        item = await create_editorial_item()
+        image, photographer, photo_url = await fetch_editorial_image(item["image_query"])
+        caption = build_caption(item, proxies, photographer, photo_url)
+        row.content = caption
+        if settings.stage1_safe_mode or not settings.auto_publish:
+            row.status = "draft"
+            row.error = "Dry run completed; SAFE_MODE or AUTO_PUBLISH prevented Telegram send"
+            db.commit()
+            return
+        row.status = "sending"
+        row.error = None
+        db.commit()
+        send_started = True
+        message_id = await publish_photo(image, caption)
+        row.telegram_message_id = message_id
+        row.status = "published"
+        db.commit()
+    except Exception as exc:
+        log.exception("Publish job failed")
+        if row is not None:
+            row.status = "uncertain" if send_started else "failed"
+            row.error = str(exc)[:2000]
+            db.commit()
+    finally:
+        db.close()
+
+def start_scheduler():
+    for item in settings.schedule_times:
+        hour, minute = map(int, item.split(":"))
+        scheduler.add_job(publish_job, "cron", hour=hour, minute=minute, id=f"publish-{item}", replace_existing=True, coalesce=True, max_instances=1)
+    scheduler.add_job(collect_and_test_job, "interval", minutes=30, id="proxy-refresh", replace_existing=True, coalesce=True, max_instances=1)
+    scheduler.start()
