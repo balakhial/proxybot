@@ -33,6 +33,7 @@ async def test_pending(db: Session, limit: int = 100, concurrency: int = 8, repe
         latencies = [r.latency_ms for r in successes]
         success_rate = len(successes) / max(1, len(results))
         avg_latency = sum(latencies) / len(latencies) if latencies else None
+        # Score rewards low latency and repeatability; this is not a bandwidth benchmark.
         score = round((max(0, 100 - min(avg_latency or 1000, 1000) / 10) * 0.65 + success_rate * 100 * 0.35), 2) if latencies else 0
         proxy.status = "mtproto_ok" if success_rate == 1 else ("mtproto_unstable" if successes else "mtproto_failed")
         proxy.score = score
@@ -42,6 +43,7 @@ async def test_pending(db: Session, limit: int = 100, concurrency: int = 8, repe
         good += int(proxy.status == "mtproto_ok")
     db.commit()
     return {"checked": len(rows), "mtproto_ok": good}
+
 
 def select_top_proxies(db: Session, count: int = 3, min_score: float = 65) -> list[Proxy]:
     return db.scalars(select(Proxy).where(Proxy.status == "mtproto_ok", Proxy.score >= min_score).order_by(Proxy.score.desc(), Proxy.last_tested_at.desc()).limit(count)).all()

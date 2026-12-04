@@ -32,6 +32,7 @@ async def publish_job():
     try:
         existing = db.scalar(select(PublishedPost).where(PublishedPost.slot_key == slot))
         if existing and existing.status in {"published", "sending", "uncertain"}:
+            # Never blindly retry an ambiguous Telegram send: Telegram Bot API has no idempotency key.
             if existing.status == "sending":
                 existing.status = "uncertain"
                 existing.error = "Previous process stopped during send; inspect channel before retrying"
@@ -59,6 +60,7 @@ async def publish_job():
         if len(proxies) != 3:
             row.status = "draft"; row.error = f"Only {len(proxies)} recently verified proxies available; exactly 3 required"; db.commit(); return
 
+        # Retest immediately before publishing; one failure aborts the whole post.
         import asyncio
         checks = await asyncio.gather(*(test_mtproto(p.server, p.port, p.secret) for p in proxies))
         for proxy, result in zip(proxies, checks):

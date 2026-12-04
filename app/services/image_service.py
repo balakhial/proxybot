@@ -3,7 +3,7 @@ from __future__ import annotations
 import httpx
 from app.config import settings
 
-async def fetch_editorial_image(query: str) -> tuple[bytes, str, str]:
+async def fetch_editorial_image(query: str) -> tuple[bytes, str]:
     if not settings.pexels_api_key:
         raise RuntimeError("PEXELS_API_KEY is required; refusing to publish a text-only placeholder")
     headers = {"Authorization": settings.pexels_api_key}

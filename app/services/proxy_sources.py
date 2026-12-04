@@ -42,6 +42,7 @@ def parse_mtproto(text: str, source: str = "public") -> list[dict]:
             server, port, secret = q["server"][0], int(q["port"][0]), q["secret"][0]
             if not _valid_host(server) or not 1 <= port <= 65535:
                 continue
+            # Telegram MTProxy secrets: hex, commonly 16 bytes; ee-prefixed secrets may include domain data.
             normal = re.fullmatch(r"[0-9a-fA-F]{32}", secret)
             randomized = re.fullmatch(r"dd[0-9a-fA-F]{32}", secret, re.IGNORECASE)
             fake_tls = re.fullmatch(r"ee[0-9a-fA-F]{32}[a-zA-Z0-9.-]{1,253}", secret, re.IGNORECASE)

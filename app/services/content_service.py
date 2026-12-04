@@ -38,6 +38,7 @@ async def create_editorial_item() -> dict:
         item[key] = str(item.get(key, "")).strip()
     return item
 
+# Backward-compatible wrapper used by older stage-1 routes.
 async def create_daily_caption() -> str:
     item = await create_editorial_item()
     return f"{item['title']}\n\n{item['body']}"

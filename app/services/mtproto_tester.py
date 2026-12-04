@@ -13,6 +13,7 @@ class TestResult:
     latency_ms: float | None
     error: str | None = None
 
+
 def _public_dns(server: str) -> bool:
     try:
         records = socket.getaddrinfo(server, None, type=socket.SOCK_STREAM)
@@ -34,9 +35,15 @@ async def test_mtproto(server: str, port: int, secret: str, timeout: float = 9.0
                      if secret.lower().startswith("dd")
                      else connection.ConnectionTcpMTProxyAbridged)
         client = TelegramClient(
-            MemorySession(), settings.telegram_api_id, settings.telegram_api_hash,
-            connection=transport, proxy=(server, port, secret), timeout=timeout,
-            connection_retries=0, request_retries=0, auto_reconnect=False,
+            MemorySession(),
+            settings.telegram_api_id,
+            settings.telegram_api_hash,
+            connection=transport,
+            proxy=(server, port, secret),
+            timeout=timeout,
+            connection_retries=0,
+            request_retries=0,
+            auto_reconnect=False,
         )
         started = time.perf_counter()
         try:
