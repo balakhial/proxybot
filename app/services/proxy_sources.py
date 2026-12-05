@@ -34,11 +34,11 @@ def _valid_host(host: str) -> bool:
             ascii_host = host.encode("idna").decode("ascii")
         except UnicodeError:
             return False
-        return bool(re.fullmatch(r"(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", ascii_host))
+        return bool(re.fullmatch(r"(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", ascii_host))
 
 def parse_mtproto(text: str, source: str = "public") -> list[dict]:
     found, seen = [], set()
-    for match in re.findall(r"(?:tg://proxy\\?[^\\s\\\"'<>]+|https://t\\.me/proxy\\?[^\\s\\\"'<>]+)", text):
+    for match in re.findall(r"(?:tg://proxy\?[^\s\"'<>]+|https://t\.me/proxy\?[^\s\"'<>]+)", text):
         candidate = match.rstrip(".,;)]}")
         try:
             q = parse_qs(urlparse(candidate).query, strict_parsing=True)
