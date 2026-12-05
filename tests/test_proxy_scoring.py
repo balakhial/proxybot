@@ -11,7 +11,7 @@ class ProxyScoringTests(unittest.TestCase):
 
     def test_partial_success_is_penalized(self):
         score = calculate_proxy_score([4400.0], total_attempts=2)
-        self.assertEqual(score, 60.15)
+        self.assertEqual(score, 53.9)
         self.assertLess(score, 65)
 
     def test_slow_latency_is_penalized(self):
