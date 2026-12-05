@@ -5,9 +5,12 @@ import re
 from urllib.parse import parse_qs, urlparse
 import httpx
 
+# Public GitHub feeds containing Telegram MTProto links (not SOCKS lists or
+# redirect stubs). Keep these as explicit HTTPS raw-content URLs.
 DEFAULT_SOURCES = [
-    "https://raw.githubusercontent.com/ALIILAPRO/MTProtoProxy/master/proxy.txt",
-    "https://raw.githubusercontent.com/hookzof/socks5_list/master/tg/mtproto.json",
+    "https://raw.githubusercontent.com/ALIILAPRO/MTProtoProxy/main/mtproto.txt",
+    "https://raw.githubusercontent.com/Kira00011/MTProto/main/all_proxies.txt",
+    "https://raw.githubusercontent.com/SoliSpirit/mtproto/master/all_proxies.txt",
 ]
 ALLOWED_HOSTS = {"raw.githubusercontent.com", "github.com"}
 
