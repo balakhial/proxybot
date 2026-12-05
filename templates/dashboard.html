@@ -13,7 +13,7 @@
     .card,.panel{background:#1d293b;border-radius:14px;padding:18px}
     .num{font-size:28px;color:#55c2a3;margin-top:8px}
     table{width:100%;border-collapse:collapse;display:block;overflow-x:auto;white-space:nowrap}
-    td,th{text-align:right;padding:10px;border-bottom:1px solid #354258;font-size:13px}
+    td,th{text-align:right;padding:10px;border-bottom:1px solid #354258;font-size:13px;vertical-align:top}
     button{padding:11px 16px;border:0;border-radius:8px;background:#55c2a3;cursor:pointer;font:inherit;font-weight:bold}
     small,.muted{color:#aab8ca}
     .tag{color:#55c2a3}
@@ -23,6 +23,8 @@
     .check{padding:10px;background:#263448;border-radius:8px}
     .ok{color:#70dfb8}.missing{color:#ffc477}
     form.inline{margin:0}
+    .preview{white-space:pre-wrap;overflow-wrap:anywhere;max-width:520px;color:#dbe5f4;font-size:12px;line-height:1.8}
+    .approve{background:#55c2a3;margin-top:8px}
     @media(max-width:600px){body{padding:14px}header{align-items:flex-start}}
   </style>
 </head>
@@ -43,6 +45,14 @@
   </div>
 {% elif request.query_params.get('probe') == 'error' %}
   <div class="notice error">عملیات با خطا متوقف شد. جزئیات بیشتر در لاگ برنامه ثبت شده؛ دستور docker compose logs --tail=100 app را بررسی می‌کنیم.</div>
+{% endif %}
+
+{% if request.query_params.get('approve') == 'published' %}
+  <div class="notice"><strong>پست با موفقیت در کانال منتشر شد.</strong></div>
+{% elif request.query_params.get('approve') == 'failed' %}
+  <div class="notice error">تست مجدد یکی از پروکسی‌ها ناموفق بود؛ هیچ پستی ارسال نشد و پیش‌نویس باقی ماند.</div>
+{% elif request.query_params.get('approve') == 'uncertain' %}
+  <div class="notice error">نتیجه ارسال قطعی نیست. قبل از هر اقدام دوباره، کانال را بررسی کن؛ ارسال مجدد خودکار انجام نمی‌شود.</div>
 {% endif %}
 
 <section class="cards">
@@ -95,14 +105,33 @@
 </section>
 
 <section class="panel">
-  <h2>انتشارها</h2>
+  <h2>انتشارها و تأیید دستی</h2>
+  <p><small>فقط پیش‌نویس‌هایی که تصویرشان ذخیره شده قابل تأیید هستند. تأیید، فقط همان پست را منتشر می‌کند و Safe Mode را خاموش نمی‌کند.</small></p>
   <table>
-    <thead><tr><th>شناسه زمان‌بندی</th><th>وضعیت</th><th>خطا</th></tr></thead>
+    <thead><tr><th>شناسه زمان‌بندی</th><th>وضعیت</th><th>پیش‌نمایش و اقدام</th><th>خطا / توضیح</th></tr></thead>
     <tbody>
     {% for p in posts %}
-      <tr><td>{{ p.slot_key }}</td><td>{{ p.status }}</td><td>{{ p.error or '—' }}</td></tr>
+      <tr>
+        <td>{{ p.slot_key }}</td>
+        <td>{{ p.status }}</td>
+        <td>
+          <details>
+            <summary>دیدن متن پست</summary>
+            <pre class="preview">{{ p.content }}</pre>
+          </details>
+          {% if p.status == 'draft' and p.id in media_ids %}
+            <form method="post" action="/posts/{{ p.id }}/approve" onsubmit="return confirm('این پیش‌نویس پس از تست مجدد سه پروکسی در کانال منتشر می‌شود. مطمئنی؟')">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button class="approve" type="submit">تأیید و انتشار همین پست</button>
+            </form>
+          {% elif p.status == 'draft' %}
+            <small>تصویر این پیش‌نویس ذخیره نشده؛ یک پیش‌نویس جدید بساز.</small>
+          {% endif %}
+        </td>
+        <td>{{ p.error or '—' }}</td>
+      </tr>
     {% else %}
-      <tr><td colspan="3">هنوز پستی ثبت نشده است.</td></tr>
+      <tr><td colspan="4">هنوز پستی ثبت نشده است.</td></tr>
     {% endfor %}
     </tbody>
   </table>
