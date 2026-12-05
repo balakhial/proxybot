@@ -8,7 +8,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy import select
 from app.config import settings
 from app.db.database import SessionLocal
-from app.db.models import PublishedPost, Proxy, ProxyTest
+from app.db.models import PublishedPost, PostMedia, Proxy, ProxyTest
 from app.services.content_service import create_editorial_item
 from app.services.post_builder import build_caption
 from app.services.image_service import fetch_editorial_image
@@ -17,7 +17,7 @@ from app.telegram.publisher import publish_photo
 
 log = logging.getLogger(__name__)
 scheduler = AsyncIOScheduler(timezone=settings.timezone)
-_PROXY_LINK_RE = re.compile(r'href="(tg://proxy\?[^"]+)"', re.IGNORECASE)
+_PROXY_LINK_RE = re.compile(r'href="(tg://proxy\\?[^"]+)"', re.IGNORECASE)
 
 
 def _proxy_identities_from_caption(caption: str | None) -> set[tuple[str, int, str]]:
@@ -75,8 +75,6 @@ async def publish_job():
             .order_by(Proxy.score.desc(), Proxy.last_tested_at.desc())
         ).all()
 
-        # Do not recycle endpoints used in a recent post/draft when enough
-        # alternative, freshly verified proxies are available.
         reuse_cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
         recent_posts = db.scalars(
             select(PublishedPost).where(
@@ -116,6 +114,7 @@ async def publish_job():
             *(test_mtproto(p.server, p.port, p.secret) for p in proxies)
         )
         for proxy, result in zip(proxies, checks):
+            from app.db.models import ProxyTest
             db.add(
                 ProxyTest(
                     proxy_id=proxy.id,
@@ -142,6 +141,8 @@ async def publish_job():
         if settings.stage1_safe_mode or not settings.auto_publish:
             row.status = "draft"
             row.error = "Dry run completed; SAFE_MODE or AUTO_PUBLISH prevented Telegram send"
+            # Store the exact image shown in the preview so approval never refetches a different asset.
+            db.merge(PostMedia(post_id=row.id, image=image, filename="proxybot.jpg"))
             db.commit()
             return
         row.status = "sending"
@@ -163,8 +164,6 @@ async def publish_job():
 
 
 def start_scheduler():
-    # Collect once shortly after startup so a fresh install does not sit empty
-    # until the first 30-minute interval or a manual dashboard action.
     scheduler.add_job(
         collect_and_test_job,
         "date",
