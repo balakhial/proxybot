@@ -10,7 +10,7 @@ ProxyBot is a Persian-language Telegram channel automation project. This stage a
 - Repeats each test twice and stores each attempt in `proxy_tests`.
 - Marks only consistently successful proxies as `mtproto_ok`.
 - Provides `select_top_proxies()` with a minimum score threshold.
-- Refreshes the pool every 30 minutes and from the authenticated dashboard.
+- Refreshes the pool every 30 minutes, 15 minutes before each publish slot, at startup, and from the authenticated dashboard. A publish-time fallback refresh runs if fewer than three fresh, unused eligible proxies remain. Concurrent refresh triggers are serialized.
 - Generates short Persian editorial content through the configured OpenAI API.
 - Retrieves a landscape photo from Pexels, validates the CDN host and image MIME type, and includes photographer credit.
 - Builds a Telegram photo caption with exactly three MTProto deep links.
@@ -42,7 +42,7 @@ docker compose logs -f app
 The dashboard listens on `127.0.0.1:8000`; expose it only through an HTTPS reverse proxy. The default admin password must be changed before deployment.
 
 ## Schedule
-Default timezone is `Asia/Tehran`; publish slots are 07:00, 14:00, and 21:00. Pool refresh runs every 30 minutes. Publishing intentionally remains fail-closed in safe mode.
+Default timezone is `Asia/Tehran`; publish slots are 07:00, 14:00, and 21:00. Pool refresh runs at startup, every 30 minutes, and 15 minutes before each publish slot. Proxies that previously qualified for publication are re-tested after 25 minutes of age and are prioritized ahead of the failed-proxy backlog, so healthy endpoints do not permanently age out of the 40-minute publication freshness window. Refresh operations are serialized; if a scheduled preflight was missed and fewer than three fresh, unused proxies remain, the publish job performs an on-demand refresh before deciding whether to create a draft. Publishing intentionally remains fail-closed in safe mode.
 
 ## Current limitations / Stage 4
 - No throughput measurement or multi-ISP probe agents yet.
