@@ -1,1 +1,111 @@
-<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ProxyBot Dashboard</title><style>body{font-family:Tahoma;background:#101827;color:#eef2ff;margin:0;padding:24px}header,.cards,.panel{max-width:1100px;margin:0 auto 20px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.card,.panel{background:#1d293b;border-radius:14px;padding:18px}.num{font-size:28px;color:#55c2a3}table{width:100%;border-collapse:collapse}td,th{text-align:right;padding:9px;border-bottom:1px solid #354258;font-size:13px}button{padding:10px 15px;border:0;border-radius:8px;background:#55c2a3;cursor:pointer}small{color:#aab8ca}.tag{color:#55c2a3}</style><header><h1>ProxyBot</h1><p>پنل مدیریت نسخه اول <small>— منطقه زمانی {{ 'Asia/Tehran' }}</small></p><form method="post" action="/logout"><button>خروج</button></form></header><section class="cards"><div class="card">کل پروکسی‌ها<div class="num">{{stats.total}}</div></div><div class="card">تست واقعی MTProto موفق<div class="num">{{stats.reachable}}</div></div><div class="card">سوابق انتشار<div class="num">{{stats.posts}}</div></div></section><section class="panel"><h2>زمان‌بندی انتشار</h2><p>{{ times|join(' · ') }} <small>ساعت تهران</small></p><h2>جمع‌آوری و تست واقعی MTProto</h2><form method="post" action="/probe"><button>جمع‌آوری و تست پروکسی‌ها</button></form><p><small>تست با Telegram API انجام می‌شود. برای فعال بودن آن TELEGRAM_API_ID و TELEGRAM_API_HASH لازم است. امتیاز فعلی سرعت شبکه را اندازه‌گیری نمی‌کند.</small></p></section><section class="panel"><h2>پروکسی‌ها</h2><table><tr><th>سرور</th><th>پورت</th><th>وضعیت</th><th>امتیاز</th></tr>{% for p in proxies %}<tr><td>{{p.server}}</td><td>{{p.port}}</td><td>{{p.status}}</td><td>{{p.score if p.score is not none else '—'}}</td></tr>{% else %}<tr><td colspan="4">هنوز داده‌ای ثبت نشده است.</td></tr>{% endfor %}</table></section><section class="panel"><h2>انتشارها</h2><table><tr><th>شناسه زمان‌بندی</th><th>وضعیت</th><th>خطا</th></tr>{% for p in posts %}<tr><td>{{p.slot_key}}</td><td>{{p.status}}</td><td>{{p.error or '—'}}</td></tr>{% else %}<tr><td colspan="3">هنوز پستی ثبت نشده است.</td></tr>{% endfor %}</table></section></html>
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>پنل مدیریت ProxyBot</title>
+  <style>
+    *{box-sizing:border-box}
+    body{font-family:Tahoma,Arial;background:#101827;color:#eef2ff;margin:0;padding:24px}
+    header,.cards,.panel{max-width:1100px;margin:0 auto 20px}
+    header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+    .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+    .card,.panel{background:#1d293b;border-radius:14px;padding:18px}
+    .num{font-size:28px;color:#55c2a3;margin-top:8px}
+    table{width:100%;border-collapse:collapse;display:block;overflow-x:auto;white-space:nowrap}
+    td,th{text-align:right;padding:10px;border-bottom:1px solid #354258;font-size:13px}
+    button{padding:11px 16px;border:0;border-radius:8px;background:#55c2a3;cursor:pointer;font:inherit;font-weight:bold}
+    small,.muted{color:#aab8ca}
+    .tag{color:#55c2a3}
+    .notice{max-width:1100px;margin:0 auto 18px;padding:14px 16px;border-radius:10px;background:#263b42}
+    .notice.error{background:#512d38}
+    .checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}
+    .check{padding:10px;background:#263448;border-radius:8px}
+    .ok{color:#70dfb8}.missing{color:#ffc477}
+    form.inline{margin:0}
+    @media(max-width:600px){body{padding:14px}header{align-items:flex-start}}
+  </style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>ProxyBot</h1>
+    <p class="muted">پنل مدیریت · منطقه زمانی تهران</p>
+  </div>
+  <form method="post" action="/logout" class="inline"><button type="submit">خروج</button></form>
+</header>
+
+{% if request.query_params.get('probe') == 'ok' %}
+  <div class="notice">
+    <strong>عملیات جمع‌آوری و تست تمام شد.</strong>
+    <p>پروکسی جدید: {{ request.query_params.get('added', '0') }} · بررسی‌شده: {{ request.query_params.get('checked', '0') }} · تست موفق MTProto: {{ request.query_params.get('passed', '0') }}</p>
+    {% if request.query_params.get('source_errors', '0')|int > 0 %}<small>تعداد خطاهای دریافت منابع: {{ request.query_params.get('source_errors') }}</small>{% endif %}
+  </div>
+{% elif request.query_params.get('probe') == 'error' %}
+  <div class="notice error">عملیات با خطا متوقف شد. جزئیات بیشتر در لاگ برنامه ثبت شده؛ دستور docker compose logs --tail=100 app را بررسی می‌کنیم.</div>
+{% endif %}
+
+<section class="cards">
+  <div class="card">کل پروکسی‌ها<div class="num">{{ stats.total }}</div></div>
+  <div class="card">تست واقعی MTProto موفق<div class="num">{{ stats.reachable }}</div></div>
+  <div class="card">سوابق انتشار<div class="num">{{ stats.posts }}</div></div>
+</section>
+
+<section class="panel">
+  <h2>وضعیت تنظیمات</h2>
+  <div class="checks">
+    <div class="check">Telegram API:
+      {% if checks.telegram_api %}<span class="ok">تنظیم شده</span>{% else %}<span class="missing">نیاز به API ID و API Hash</span>{% endif %}
+    </div>
+    <div class="check">ربات و کانال:
+      {% if checks.telegram_bot %}<span class="ok">تنظیم شده</span>{% else %}<span class="missing">توکن ربات یا شناسه کانال ناقص است</span>{% endif %}
+    </div>
+    <div class="check">OpenAI:
+      {% if checks.content_ai %}<span class="ok">تنظیم شده</span>{% else %}<span class="missing">کلید API تنظیم نشده</span>{% endif %}
+    </div>
+    <div class="check">Pexels:
+      {% if checks.pexels %}<span class="ok">تنظیم شده</span>{% else %}<span class="missing">کلید API تنظیم نشده</span>{% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>زمان‌بندی انتشار</h2>
+  <p>{{ times|join(' · ') }} <small>ساعت تهران</small></p>
+  <h2>جمع‌آوری و تست پروکسی‌ها</h2>
+  <form method="post" action="/probe">
+    <button type="submit">شروع جمع‌آوری و تست</button>
+  </form>
+  <p><small>این عملیات ممکن است چند دقیقه طول بکشد. تست واقعی MTProto به Telegram API ID و API Hash نیاز دارد. امتیاز فعلی سرعت دانلود را اندازه‌گیری نمی‌کند.</small></p>
+  <p><small>انتشار خودکار تا پایان بررسی‌ها در حالت امن باقی می‌ماند.</small></p>
+</section>
+
+<section class="panel">
+  <h2>پروکسی‌ها</h2>
+  <table>
+    <thead><tr><th>سرور</th><th>پورت</th><th>وضعیت</th><th>امتیاز</th></tr></thead>
+    <tbody>
+    {% for p in proxies %}
+      <tr><td>{{ p.server }}</td><td>{{ p.port }}</td><td>{{ p.status }}</td><td>{{ p.score if p.score is not none else '—' }}</td></tr>
+    {% else %}
+      <tr><td colspan="4">هنوز داده‌ای ثبت نشده است.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="panel">
+  <h2>انتشارها</h2>
+  <table>
+    <thead><tr><th>شناسه زمان‌بندی</th><th>وضعیت</th><th>خطا</th></tr></thead>
+    <tbody>
+    {% for p in posts %}
+      <tr><td>{{ p.slot_key }}</td><td>{{ p.status }}</td><td>{{ p.error or '—' }}</td></tr>
+    {% else %}
+      <tr><td colspan="3">هنوز پستی ثبت نشده است.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+</body>
+</html>

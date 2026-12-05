@@ -15,6 +15,7 @@ from app.telegram.publisher import publish_photo
 log = logging.getLogger(__name__)
 scheduler = AsyncIOScheduler(timezone=settings.timezone)
 
+
 async def collect_and_test_job():
     from app.services.proxy_pipeline import refresh_proxy_pool
     try:
@@ -22,6 +23,7 @@ async def collect_and_test_job():
         log.info("Proxy refresh completed: %s", result)
     except Exception:
         log.exception("Proxy refresh job failed")
+
 
 async def publish_job():
     now = datetime.now(ZoneInfo(settings.timezone))
@@ -40,12 +42,16 @@ async def publish_job():
             return
         row = existing or PublishedPost(slot_key=slot, status="queued")
         if not existing:
-            db.add(row); db.commit(); db.refresh(row)
+            db.add(row)
+            db.commit()
+            db.refresh(row)
 
         cutoff = datetime.now(timezone.utc) - timedelta(minutes=40)
         candidates = db.scalars(
-            select(Proxy).where(Proxy.status == "mtproto_ok", Proxy.score >= 65)
-            .order_by(Proxy.score.desc(), Proxy.last_tested_at.desc()).limit(100)
+            select(Proxy)
+            .where(Proxy.status == "mtproto_ok", Proxy.score >= 65)
+            .order_by(Proxy.score.desc(), Proxy.last_tested_at.desc())
+            .limit(100)
         ).all()
         proxies = []
         for candidate in candidates:
@@ -58,20 +64,35 @@ async def publish_job():
             if len(proxies) == 3:
                 break
         if len(proxies) != 3:
-            row.status = "draft"; row.error = f"Only {len(proxies)} recently verified proxies available; exactly 3 required"; db.commit(); return
+            row.status = "draft"
+            row.error = f"Only {len(proxies)} recently verified proxies available; exactly 3 required"
+            db.commit()
+            return
 
         # Retest immediately before publishing; one failure aborts the whole post.
         import asyncio
-        checks = await asyncio.gather(*(test_mtproto(p.server, p.port, p.secret) for p in proxies))
+        checks = await asyncio.gather(
+            *(test_mtproto(p.server, p.port, p.secret) for p in proxies)
+        )
         for proxy, result in zip(proxies, checks):
-            db.add(ProxyTest(proxy_id=proxy.id, success=result.success, latency_ms=result.latency_ms, error=result.error))
+            db.add(
+                ProxyTest(
+                    proxy_id=proxy.id,
+                    success=result.success,
+                    latency_ms=result.latency_ms,
+                    error=result.error,
+                )
+            )
             if not result.success:
                 proxy.status = "mtproto_unstable"
             else:
                 proxy.last_tested_at = datetime.now(timezone.utc)
         db.commit()
         if not all(result.success for result in checks):
-            row.status = "draft"; row.error = "Pre-publication MTProto retest failed; no message sent"; db.commit(); return
+            row.status = "draft"
+            row.error = "Pre-publication MTProto retest failed; no message sent"
+            db.commit()
+            return
 
         item = await create_editorial_item()
         image, photographer, photo_url = await fetch_editorial_image(item["image_query"])
@@ -99,9 +120,36 @@ async def publish_job():
     finally:
         db.close()
 
+
 def start_scheduler():
+    # Collect once shortly after startup so a fresh install does not sit empty
+    # until the first 30-minute interval or a manual dashboard action.
+    scheduler.add_job(
+        collect_and_test_job,
+        "date",
+        run_date=datetime.now(ZoneInfo(settings.timezone)) + timedelta(seconds=5),
+        id="proxy-refresh-startup",
+        replace_existing=True,
+    )
     for item in settings.schedule_times:
         hour, minute = map(int, item.split(":"))
-        scheduler.add_job(publish_job, "cron", hour=hour, minute=minute, id=f"publish-{item}", replace_existing=True, coalesce=True, max_instances=1)
-    scheduler.add_job(collect_and_test_job, "interval", minutes=30, id="proxy-refresh", replace_existing=True, coalesce=True, max_instances=1)
+        scheduler.add_job(
+            publish_job,
+            "cron",
+            hour=hour,
+            minute=minute,
+            id=f"publish-{item}",
+            replace_existing=True,
+            coalesce=True,
+            max_instances=1,
+        )
+    scheduler.add_job(
+        collect_and_test_job,
+        "interval",
+        minutes=30,
+        id="proxy-refresh",
+        replace_existing=True,
+        coalesce=True,
+        max_instances=1,
+    )
     scheduler.start()
