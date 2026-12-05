@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import String, Integer, DateTime, Boolean, Text, Float, UniqueConstraint, ForeignKey
+from sqlalchemy import String, Integer, DateTime, Boolean, Text, Float, UniqueConstraint, ForeignKey, LargeBinary
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.database import Base
 
@@ -26,6 +26,14 @@ class PublishedPost(Base):
     content: Mapped[str] = mapped_column(Text, default="")
     telegram_message_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+class PostMedia(Base):
+    """Image bytes retained for an admin-approved draft; one image per post."""
+    __tablename__ = "post_media"
+    post_id: Mapped[int] = mapped_column(ForeignKey("published_posts.id", ondelete="CASCADE"), primary_key=True)
+    image: Mapped[bytes] = mapped_column(LargeBinary)
+    filename: Mapped[str] = mapped_column(String(120), default="proxybot.jpg")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
 
 class Setting(Base):
