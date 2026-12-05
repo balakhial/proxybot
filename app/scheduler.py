@@ -17,7 +17,7 @@ from app.telegram.publisher import publish_photo
 
 log = logging.getLogger(__name__)
 scheduler = AsyncIOScheduler(timezone=settings.timezone)
-_PROXY_LINK_RE = re.compile(r'href="(tg://proxy\\?[^"]+)"', re.IGNORECASE)
+_PROXY_LINK_RE = re.compile(r'href="(tg://proxy\?[^"]+)"', re.IGNORECASE)
 PROXY_FRESHNESS_MINUTES = 40
 PROXY_PREFLIGHT_MINUTES = 15
 
