@@ -2,7 +2,7 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 from fastapi import FastAPI, Request, Form, Depends, HTTPException
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
@@ -127,6 +127,24 @@ async def dashboard(request: Request, db: Session = Depends(get_db)):
             "times": settings.schedule_times,
             "checks": checks,
         },
+    )
+
+
+@app.get("/posts/{post_id}/media")
+async def get_post_media(
+    post_id: int,
+    _: None = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    media = db.get(PostMedia, post_id)
+    if media is None or not media.image:
+        raise HTTPException(status_code=404, detail="Draft image not found")
+    filename = (media.filename or "").lower()
+    media_type = "image/png" if filename.endswith(".png") else "image/webp" if filename.endswith(".webp") else "image/jpeg"
+    return Response(
+        content=media.image,
+        media_type=media_type,
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
     )
 
 
