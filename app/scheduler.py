@@ -1,5 +1,8 @@
+import html
 import logging
+import re
 from datetime import datetime, timezone, timedelta
+from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy import select
@@ -14,6 +17,25 @@ from app.telegram.publisher import publish_photo
 
 log = logging.getLogger(__name__)
 scheduler = AsyncIOScheduler(timezone=settings.timezone)
+_PROXY_LINK_RE = re.compile(r'href="(tg://proxy\\?[^"]+)"', re.IGNORECASE)
+
+
+def _proxy_identities_from_caption(caption: str | None) -> set[tuple[str, int, str]]:
+    """Extract proxy identities from previously generated Telegram captions."""
+    if not caption:
+        return set()
+    identities = set()
+    for match in _PROXY_LINK_RE.findall(caption):
+        try:
+            query = parse_qs(urlsplit(html.unescape(match)).query)
+            server = query.get("server", [""])[0].strip().lower()
+            port = int(query.get("port", ["0"])[0])
+            secret = query.get("secret", [""])[0].strip().lower()
+            if server and 1 <= port <= 65535 and secret:
+                identities.add((server, port, secret))
+        except (TypeError, ValueError):
+            continue
+    return identities
 
 
 async def collect_and_test_job():
@@ -51,21 +73,40 @@ async def publish_job():
             select(Proxy)
             .where(Proxy.status == "mtproto_ok", Proxy.score >= 65)
             .order_by(Proxy.score.desc(), Proxy.last_tested_at.desc())
-            .limit(100)
         ).all()
-        proxies = []
+
+        # Do not recycle endpoints used in a recent post/draft when enough
+        # alternative, freshly verified proxies are available.
+        reuse_cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+        recent_posts = db.scalars(
+            select(PublishedPost).where(
+                PublishedPost.created_at >= reuse_cutoff,
+                PublishedPost.status.in_(["draft", "published", "sending", "uncertain"]),
+            )
+        ).all()
+        recently_used = set()
+        for post in recent_posts:
+            recently_used.update(_proxy_identities_from_caption(post.content))
+
+        fresh_candidates = []
         for candidate in candidates:
             tested_at = candidate.last_tested_at
-            if tested_at is not None:
-                if tested_at.tzinfo is None:
-                    tested_at = tested_at.replace(tzinfo=timezone.utc)
-                if tested_at >= cutoff:
-                    proxies.append(candidate)
-            if len(proxies) == 3:
-                break
+            if tested_at is None:
+                continue
+            if tested_at.tzinfo is None:
+                tested_at = tested_at.replace(tzinfo=timezone.utc)
+            if tested_at < cutoff:
+                continue
+            identity = (candidate.server.strip().lower(), candidate.port, candidate.secret.strip().lower())
+            fresh_candidates.append((candidate, identity))
+
+        proxies = [proxy for proxy, identity in fresh_candidates if identity not in recently_used][:3]
         if len(proxies) != 3:
             row.status = "draft"
-            row.error = f"Only {len(proxies)} recently verified proxies available; exactly 3 required"
+            row.error = (
+                f"Only {len(proxies)} fresh, recently unused proxies available; "
+                "exactly 3 required. No recent proxy was recycled."
+            )
             db.commit()
             return
 
