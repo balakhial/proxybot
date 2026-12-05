@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, Request, Form, Depends, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select, func, update
+from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from app.config import settings
 from app.db.database import Base, engine, get_db
@@ -133,7 +133,6 @@ async def dashboard(request: Request, db: Session = Depends(get_db)):
 @app.post("/posts/{post_id}/approve")
 async def approve_post(
     post_id: int,
-    request: Request,
     csrf_token: str = Form(...),
     _: None = Depends(require_admin),
     db: Session = Depends(get_db),
