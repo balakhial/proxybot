@@ -5,9 +5,12 @@ import re
 from urllib.parse import parse_qs, urlparse
 import httpx
 
+# Public GitHub feeds containing Telegram MTProto links (not SOCKS lists or
+# redirect stubs). Keep these as explicit HTTPS raw-content URLs.
 DEFAULT_SOURCES = [
-    "https://raw.githubusercontent.com/ALIILAPRO/MTProtoProxy/master/proxy.txt",
-    "https://raw.githubusercontent.com/hookzof/socks5_list/master/tg/mtproto.json",
+    "https://raw.githubusercontent.com/ALIILAPRO/MTProtoProxy/main/mtproto.txt",
+    "https://raw.githubusercontent.com/Kira00011/MTProto/main/all_proxies.txt",
+    "https://raw.githubusercontent.com/SoliSpirit/mtproto/master/all_proxies.txt",
 ]
 ALLOWED_HOSTS = {"raw.githubusercontent.com", "github.com"}
 
@@ -31,11 +34,11 @@ def _valid_host(host: str) -> bool:
             ascii_host = host.encode("idna").decode("ascii")
         except UnicodeError:
             return False
-        return bool(re.fullmatch(r"(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", ascii_host))
+        return bool(re.fullmatch(r"(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", ascii_host))
 
 def parse_mtproto(text: str, source: str = "public") -> list[dict]:
     found, seen = [], set()
-    for match in re.findall(r"(?:tg://proxy\?[^\s\"'<>]+|https://t\.me/proxy\?[^\s\"'<>]+)", text):
+    for match in re.findall(r"(?:tg://proxy\\?[^\\s\\\"'<>]+|https://t\\.me/proxy\\?[^\\s\\\"'<>]+)", text):
         candidate = match.rstrip(".,;)]}")
         try:
             q = parse_qs(urlparse(candidate).query, strict_parsing=True)
