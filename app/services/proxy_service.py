@@ -17,7 +17,17 @@ async def save_candidates(db: Session, items: list[dict]) -> int:
     return added
 
 async def test_pending(db: Session, limit: int = 100, concurrency: int = 8, repeats: int = 2) -> dict:
-    rows = db.scalars(select(Proxy).where(Proxy.status.in_(["unverified", "tcp_reachable", "mtproto_failed", "mtproto_unstable", "candidate"])).limit(limit)).all()
+    # FakeTLS (ee-prefixed) is parsed and retained, but the current Telethon
+    # transport cannot test it. Exclude it so unsupported rows do not consume
+    # the limited test batch on every refresh.
+    rows = db.scalars(
+        select(Proxy)
+        .where(
+            Proxy.status.in_(["unverified", "tcp_reachable", "mtproto_failed", "mtproto_unstable", "candidate"]),
+            ~Proxy.secret.ilike("ee%"),
+        )
+        .limit(limit)
+    ).all()
     semaphore = asyncio.Semaphore(concurrency)
     async def run(proxy: Proxy):
         results = []
