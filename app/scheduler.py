@@ -193,8 +193,6 @@ async def publish_job():
 
 
 def start_scheduler():
-    from app.services.proxy_pipeline import refresh_proxy_pool  # noqa: F401
-
     scheduler.add_job(
         collect_and_test_job,
         "date",
