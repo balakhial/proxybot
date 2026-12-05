@@ -114,7 +114,6 @@ async def publish_job():
             *(test_mtproto(p.server, p.port, p.secret) for p in proxies)
         )
         for proxy, result in zip(proxies, checks):
-            from app.db.models import ProxyTest
             db.add(
                 ProxyTest(
                     proxy_id=proxy.id,
