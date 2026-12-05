@@ -17,7 +17,9 @@ from app.telegram.publisher import publish_photo
 
 log = logging.getLogger(__name__)
 scheduler = AsyncIOScheduler(timezone=settings.timezone)
-_PROXY_LINK_RE = re.compile(r'href="(tg://proxy\?[^"]+)"', re.IGNORECASE)
+_PROXY_LINK_RE = re.compile(r'href="(tg://proxy\\?[^"]+)"', re.IGNORECASE)
+PROXY_FRESHNESS_MINUTES = 40
+PROXY_PREFLIGHT_MINUTES = 15
 
 
 def _proxy_identities_from_caption(caption: str | None) -> set[tuple[str, int, str]]:
@@ -36,6 +38,12 @@ def _proxy_identities_from_caption(caption: str | None) -> set[tuple[str, int, s
         except (TypeError, ValueError):
             continue
     return identities
+
+
+def _minutes_before(hour: int, minute: int, offset: int) -> tuple[int, int]:
+    """Return a daily wall-clock time offset, including midnight rollover."""
+    total = (hour * 60 + minute - offset) % (24 * 60)
+    return divmod(total, 60)
 
 
 async def collect_and_test_job():
@@ -68,13 +76,6 @@ async def publish_job():
             db.commit()
             db.refresh(row)
 
-        cutoff = datetime.now(timezone.utc) - timedelta(minutes=40)
-        candidates = db.scalars(
-            select(Proxy)
-            .where(Proxy.status == "mtproto_ok", Proxy.score >= 65)
-            .order_by(Proxy.score.desc(), Proxy.last_tested_at.desc())
-        ).all()
-
         reuse_cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
         recent_posts = db.scalars(
             select(PublishedPost).where(
@@ -86,24 +87,53 @@ async def publish_job():
         for post in recent_posts:
             recently_used.update(_proxy_identities_from_caption(post.content))
 
-        fresh_candidates = []
-        for candidate in candidates:
-            tested_at = candidate.last_tested_at
-            if tested_at is None:
-                continue
-            if tested_at.tzinfo is None:
-                tested_at = tested_at.replace(tzinfo=timezone.utc)
-            if tested_at < cutoff:
-                continue
-            identity = (candidate.server.strip().lower(), candidate.port, candidate.secret.strip().lower())
-            fresh_candidates.append((candidate, identity))
+        def find_fresh_unused():
+            cutoff = datetime.now(timezone.utc) - timedelta(
+                minutes=PROXY_FRESHNESS_MINUTES
+            )
+            candidates = db.scalars(
+                select(Proxy)
+                .where(Proxy.status == "mtproto_ok", Proxy.score >= 65)
+                .order_by(Proxy.score.desc(), Proxy.last_tested_at.desc())
+            ).all()
+            fresh = []
+            for candidate in candidates:
+                tested_at = candidate.last_tested_at
+                if tested_at is None:
+                    continue
+                if tested_at.tzinfo is None:
+                    tested_at = tested_at.replace(tzinfo=timezone.utc)
+                if tested_at < cutoff:
+                    continue
+                identity = (
+                    candidate.server.strip().lower(),
+                    candidate.port,
+                    candidate.secret.strip().lower(),
+                )
+                if identity not in recently_used:
+                    fresh.append(candidate)
+            return fresh[:3]
 
-        proxies = [proxy for proxy, identity in fresh_candidates if identity not in recently_used][:3]
+        proxies = find_fresh_unused()
+        if len(proxies) < 3:
+            # The scheduled preflight normally handles this. This is a safety
+            # net for missed jobs, restarts, or an unusually depleted fresh pool.
+            from app.services.proxy_pipeline import refresh_proxy_pool
+
+            refresh_result = await refresh_proxy_pool()
+            log.info(
+                "On-demand pre-publication refresh for slot %s: %s",
+                slot,
+                refresh_result,
+            )
+            db.expire_all()
+            proxies = find_fresh_unused()
+
         if len(proxies) != 3:
             row.status = "draft"
             row.error = (
                 f"Only {len(proxies)} fresh, recently unused proxies available; "
-                "exactly 3 required. No recent proxy was recycled."
+                "exactly 3 required after pre-publication refresh. No recent proxy was recycled."
             )
             db.commit()
             return
@@ -163,6 +193,8 @@ async def publish_job():
 
 
 def start_scheduler():
+    from app.services.proxy_pipeline import refresh_proxy_pool  # noqa: F401
+
     scheduler.add_job(
         collect_and_test_job,
         "date",
@@ -172,6 +204,20 @@ def start_scheduler():
     )
     for item in settings.schedule_times:
         hour, minute = map(int, item.split(":"))
+        preflight_hour, preflight_minute = _minutes_before(
+            hour, minute, PROXY_PREFLIGHT_MINUTES
+        )
+        scheduler.add_job(
+            collect_and_test_job,
+            "cron",
+            hour=preflight_hour,
+            minute=preflight_minute,
+            id=f"proxy-refresh-before-{item}",
+            replace_existing=True,
+            coalesce=True,
+            max_instances=1,
+            misfire_grace_time=900,
+        )
         scheduler.add_job(
             publish_job,
             "cron",
