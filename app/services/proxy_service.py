@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, case, or_, select
 from sqlalchemy.orm import Session
 
 from app.db.models import Proxy, ProxyTest
@@ -42,13 +42,27 @@ async def save_candidates(db: Session, items: list[dict]) -> int:
 
 
 async def test_pending(
-    db: Session, limit: int = 100, concurrency: int = 8, repeats: int = 2
+    db: Session,
+    limit: int = 100,
+    concurrency: int = 8,
+    repeats: int = 2,
+    retest_after_minutes: int = 25,
 ) -> dict:
-    # FakeTLS (ee-prefixed) is parsed and retained, but the current Telethon
-    # transport cannot test it. Exclude it so unsupported rows do not consume
-    # the limited test batch on every refresh.
-    # Previously successful rows with legacy low scores are included once so
-    # they can be rescored with the corrected latency scale.
+    """Test pending proxies and periodically revalidate previously healthy ones.
+
+    Healthy, publish-eligible proxies are prioritized once their test becomes
+    stale. Without this lifecycle rule they could pass once, age out of the
+    publishing freshness window, and never be tested again.
+    """
+    stale_before = datetime.now(timezone.utc) - timedelta(minutes=retest_after_minutes)
+    eligible_stale = and_(
+        Proxy.status == "mtproto_ok",
+        Proxy.score >= 65,
+        or_(
+            Proxy.last_tested_at.is_(None),
+            Proxy.last_tested_at < stale_before,
+        ),
+    )
     rows = db.scalars(
         select(Proxy)
         .where(
@@ -64,12 +78,23 @@ async def test_pending(
                 ),
                 and_(
                     Proxy.status == "mtproto_ok",
-                    or_(Proxy.score.is_(None), Proxy.score < 65),
+                    or_(
+                        Proxy.score.is_(None),
+                        Proxy.score < 65,
+                        Proxy.last_tested_at.is_(None),
+                        Proxy.last_tested_at < stale_before,
+                    ),
                 ),
             ),
             ~Proxy.secret.ilike("ee%"),
         )
-        .order_by(Proxy.last_tested_at.asc().nullsfirst(), Proxy.id.asc())
+        # Revalidate previously eligible endpoints first, then work through
+        # the remaining backlog. Old failed rows must not starve live proxies.
+        .order_by(
+            case((eligible_stale, 0), else_=1),
+            Proxy.last_tested_at.asc().nullsfirst(),
+            Proxy.id.asc(),
+        )
         .limit(limit)
     ).all()
     semaphore = asyncio.Semaphore(concurrency)
@@ -81,7 +106,8 @@ async def test_pending(
                 results.append(
                     await test_mtproto(proxy.server, proxy.port, proxy.secret)
                 )
-                await asyncio.sleep(0.35)
+                if _ + 1 < repeats:
+                    await asyncio.sleep(0.35)
         return proxy, results
 
     outcomes = await asyncio.gather(*(run(p) for p in rows))
